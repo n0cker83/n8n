@@ -1,0 +1,312 @@
+{
+  "name": "Check-in Diario (7-10 AM)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-trigger",
+      "name": "Schedule Trigger - 7 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Empleados!A:E",
+        "options": {}
+      },
+      "id": "read-employees",
+      "name": "Leer Empleados (Google Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [450, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "sheet",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Empleados!A2:E100",
+        "options": {
+          "valueInputMode": "USER_ENTERED"
+        }
+      },
+      "id": "get-employee-list",
+      "name": "Obtener Lista Empleados",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [650, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "split-in-batches",
+      "name": "Loop Empleados",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json[2] }}",
+        "text": "🌅 *Buenos días!*\n\n¿Ya estás en la obra?\n\nPor favor responde:\n✅ SÍ - Ya estoy en obra\n❌ NO - Aún no he llegado\n\nProyecto: {{ $json[3] }}\nUbicación: {{ $json[4] }}",
+        "additionalFields": {
+          "reply_markup": {
+            "inline_keyboard": [
+              [
+                {
+                  "text": "✅ SÍ - En obra",
+                  "callback_data": "checkin_yes"
+                }
+              ],
+              [
+                {
+                  "text": "❌ NO - No he llegado",
+                  "callback_data": "checkin_no"
+                }
+              ]
+            ]
+          },
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-checkin-telegram",
+      "name": "Enviar Check-in (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1050, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "wait",
+      "name": "Esperar respuesta",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [1250, 300],
+      "webhookId": "checkin-response"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "callback_query"
+        ]
+      },
+      "id": "telegram-trigger",
+      "name": "Recibir Respuesta Telegram",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [250, 500],
+      "webhookId": "telegram-checkin-webhook",
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.callback_query.data }}",
+              "operation": "contains",
+              "value2": "checkin"
+            }
+          ]
+        }
+      },
+      "id": "filter-checkin",
+      "name": "Filtrar Check-in",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 500]
+    },
+    {
+      "parameters": {
+        "functionCode": "const empleado = $input.item.json.callback_query.from.id;\nconst nombre = $input.item.json.callback_query.from.first_name;\nconst respuesta = $input.item.json.callback_query.data;\nconst fecha = new Date().toISOString();\nconst hora = new Date().toLocaleTimeString('es-ES');\n\nconst status = respuesta === 'checkin_yes' ? 'En obra' : 'No llegó';\n\nreturn {\n  empleado_id: empleado,\n  empleado_nombre: nombre,\n  fecha: fecha.split('T')[0],\n  hora: hora,\n  tipo: 'Check-in',\n  status: status,\n  timestamp: fecha\n};"
+      },
+      "id": "format-data",
+      "name": "Formatear Datos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [650, 500]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Registros!A:G",
+        "options": {
+          "valueInputMode": "USER_ENTERED"
+        },
+        "values": {
+          "values": "={{ [[  $json.fecha,  $json.hora,  $json.empleado_id,  $json.empleado_nombre,  $json.tipo,  $json.status,  $json.timestamp]] }}"
+        }
+      },
+      "id": "save-to-sheets",
+      "name": "Guardar en Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [850, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.callback_query.from.id }}",
+        "text": "✅ *Check-in registrado!*\n\nGracias {{ $json.callback_query.from.first_name }}\nHora: {{ new Date().toLocaleTimeString('es-ES') }}\n\n¡Buen trabajo hoy! 💪",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "confirm-telegram",
+      "name": "Confirmar por Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1050, 500],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "cron-trigger": {
+      "main": [
+        [
+          {
+            "node": "get-employee-list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get-employee-list": {
+      "main": [
+        [
+          {
+            "node": "split-in-batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "split-in-batches": {
+      "main": [
+        [
+          {
+            "node": "send-checkin-telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "send-checkin-telegram": {
+      "main": [
+        [
+          {
+            "node": "split-in-batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "telegram-trigger": {
+      "main": [
+        [
+          {
+            "node": "filter-checkin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "filter-checkin": {
+      "main": [
+        [
+          {
+            "node": "format-data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "format-data": {
+      "main": [
+        [
+          {
+            "node": "save-to-sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "save-to-sheets": {
+      "main": [
+        [
+          {
+            "node": "confirm-telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "Europe/Madrid"
+  },
+  "versionId": "1",
+  "meta": {
+    "instanceId": "fire-detection-checkin"
+  },
+  "tags": []
+}

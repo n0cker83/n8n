@@ -1,0 +1,512 @@
+{
+  "name": "Gestión de Inventario - Comandos",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ]
+      },
+      "id": "telegram-commands-trigger",
+      "name": "Telegram - Comandos",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "telegram-inventory-commands",
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.message.text }}",
+              "operation": "startsWith",
+              "value2": "/"
+            }
+          ]
+        }
+      },
+      "id": "filter-commands",
+      "name": "Filtrar Comandos",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const text = $input.item.json.message.text.toLowerCase();\nconst userId = $input.item.json.message.from.id;\nconst userName = $input.item.json.message.from.first_name;\n\nlet comando = '';\nlet parametros = [];\n\nif (text.startsWith('/estado')) {\n  comando = 'estado';\n  parametros = text.split(' ').slice(1);\n} else if (text.startsWith('/proyecto')) {\n  comando = 'proyecto';\n  parametros = text.split(' ').slice(1);\n} else if (text.startsWith('/dispositivos')) {\n  comando = 'dispositivos';\n  parametros = text.split(' ').slice(1);\n} else if (text.startsWith('/ayuda') || text.startsWith('/help')) {\n  comando = 'ayuda';\n} else if (text.startsWith('/mis_proyectos')) {\n  comando = 'mis_proyectos';\n}\n\nreturn {\n  comando: comando,\n  parametros: parametros,\n  user_id: userId,\n  user_name: userName,\n  chat_id: $input.item.json.message.chat.id\n};"
+      },
+      "id": "parse-command",
+      "name": "Parsear Comando",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "rules": [
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.comando }}",
+                    "value2": "estado"
+                  }
+                ]
+              },
+              "output": 0
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.comando }}",
+                    "value2": "proyecto"
+                  }
+                ]
+              },
+              "output": 1
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.comando }}",
+                    "value2": "dispositivos"
+                  }
+                ]
+              },
+              "output": 2
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.comando }}",
+                    "value2": "mis_proyectos"
+                  }
+                ]
+              },
+              "output": 3
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.comando }}",
+                    "value2": "ayuda"
+                  }
+                ]
+              },
+              "output": 4
+            }
+          ]
+        }
+      },
+      "id": "route-command",
+      "name": "Enrutar Comando",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "sheet",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Proyectos!A2:G100",
+        "options": {}
+      },
+      "id": "get-project-status",
+      "name": "Obtener Estado del Proyecto",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [1050, 100],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const proyectos = $input.all();\nconst userId = $node['parse-command'].json.user_id;\n\n// Buscar proyectos del usuario\nconst misProyectos = proyectos.filter(p => p.json[6] == userId);\n\nif (misProyectos.length === 0) {\n  return {\n    mensaje: '❌ No tienes proyectos asignados actualmente.'\n  };\n}\n\nlet mensaje = '📊 *Estado de tus Proyectos*\\n\\n';\n\nfor (const proyecto of misProyectos) {\n  const id = proyecto.json[0];\n  const nombre = proyecto.json[1];\n  const detectores = proyecto.json[2];\n  const pulsadores = proyecto.json[3];\n  const sirenas = proyecto.json[4];\n  const paneles = proyecto.json[5];\n  \n  mensaje += `🏗️ *${nombre}* (ID: ${id})\\n`;\n  mensaje += `📦 Dispositivos restantes:\\n`;\n  mensaje += `  ▪️ Detectores: ${detectores}\\n`;\n  mensaje += `  ▪️ Pulsadores: ${pulsadores}\\n`;\n  mensaje += `  ▪️ Sirenas: ${sirenas}\\n`;\n  mensaje += `  ▪️ Paneles: ${paneles}\\n`;\n  mensaje += `\\n`;\n}\n\nreturn { mensaje: mensaje };"
+      },
+      "id": "format-project-status",
+      "name": "Formatear Estado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [1250, 100]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node['parse-command'].json.chat_id }}",
+        "text": "={{ $json.mensaje }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-status-telegram",
+      "name": "Enviar Estado por Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1450, 100],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "sheet",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Proyectos!A2:G100",
+        "options": {}
+      },
+      "id": "get-all-projects",
+      "name": "Obtener Todos los Proyectos",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [1050, 250],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const proyectos = $input.all();\n\nlet mensaje = '📋 *Lista de Proyectos*\\n\\n';\n\nfor (const proyecto of proyectos) {\n  const id = proyecto.json[0];\n  const nombre = proyecto.json[1];\n  const empleado = proyecto.json[6];\n  \n  mensaje += `▪️ *${nombre}* (ID: ${id})\\n`;\n  mensaje += `   Empleado ID: ${empleado}\\n\\n`;\n}\n\nreturn { mensaje: mensaje };"
+      },
+      "id": "format-projects-list",
+      "name": "Formatear Lista Proyectos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [1250, 250]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node['parse-command'].json.chat_id }}",
+        "text": "={{ $json.mensaje }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-projects-telegram",
+      "name": "Enviar Proyectos por Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1450, 250],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "sheet",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Inventario!A2:H100",
+        "options": {}
+      },
+      "id": "get-inventory-history",
+      "name": "Obtener Historial Inventario",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [1050, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const historial = $input.all();\nconst userId = $node['parse-command'].json.user_id;\n\n// Filtrar por empleado\nconst miHistorial = historial.filter(h => h.json[7] == userId);\n\nif (miHistorial.length === 0) {\n  return {\n    mensaje: '❌ No hay historial de instalaciones para tu usuario.'\n  };\n}\n\n// Ordenar por fecha (más reciente primero)\nmiHistorial.sort((a, b) => new Date(b.json[0]) - new Date(a.json[0]));\n\nlet mensaje = '📦 *Historial de Dispositivos Instalados*\\n\\n';\n\n// Mostrar los últimos 10 registros\nconst ultimos = miHistorial.slice(0, 10);\n\nfor (const registro of ultimos) {\n  const fecha = registro.json[0];\n  const proyecto = registro.json[2];\n  const dispositivos = JSON.parse(registro.json[3]);\n  \n  mensaje += `📅 *${fecha}* - ${proyecto}\\n`;\n  \n  for (const [tipo, cantidad] of Object.entries(dispositivos)) {\n    mensaje += `  ▪️ ${tipo}: ${cantidad}\\n`;\n  }\n  \n  mensaje += `\\n`;\n}\n\nreturn { mensaje: mensaje };"
+      },
+      "id": "format-inventory-history",
+      "name": "Formatear Historial",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [1250, 400]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node['parse-command'].json.chat_id }}",
+        "text": "={{ $json.mensaje }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-inventory-telegram",
+      "name": "Enviar Inventario por Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1450, 400],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "sheet",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Proyectos!A2:G100",
+        "options": {}
+      },
+      "id": "get-my-projects",
+      "name": "Obtener Mis Proyectos",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [1050, 550],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const proyectos = $input.all();\nconst userId = $node['parse-command'].json.user_id;\n\nconst misProyectos = proyectos.filter(p => p.json[6] == userId);\n\nif (misProyectos.length === 0) {\n  return {\n    mensaje: '❌ No tienes proyectos asignados actualmente.'\n  };\n}\n\nlet mensaje = '🏗️ *Mis Proyectos Asignados*\\n\\n';\n\nfor (const proyecto of misProyectos) {\n  const id = proyecto.json[0];\n  const nombre = proyecto.json[1];\n  const detectores = proyecto.json[2];\n  const pulsadores = proyecto.json[3];\n  const sirenas = proyecto.json[4];\n  const paneles = proyecto.json[5];\n  \n  mensaje += `📋 *${nombre}*\\n`;\n  mensaje += `ID: ${id}\\n`;\n  mensaje += `\\n📦 Dispositivos pendientes:\\n`;\n  mensaje += `  🔴 Detectores: ${detectores}\\n`;\n  mensaje += `  🟡 Pulsadores: ${pulsadores}\\n`;\n  mensaje += `  🔵 Sirenas: ${sirenas}\\n`;\n  mensaje += `  🟢 Paneles: ${paneles}\\n`;\n  mensaje += `\\n────────────────\\n\\n`;\n}\n\nreturn { mensaje: mensaje };"
+      },
+      "id": "format-my-projects",
+      "name": "Formatear Mis Proyectos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [1250, 550]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node['parse-command'].json.chat_id }}",
+        "text": "={{ $json.mensaje }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-my-projects-telegram",
+      "name": "Enviar Mis Proyectos por Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1450, 550],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node['parse-command'].json.chat_id }}",
+        "text": "🤖 *Bot de Gestión de Instalaciones*\n\n*Comandos disponibles:*\n\n📊 `/estado` - Ver estado general de proyectos\n🏗️ `/mis_proyectos` - Ver tus proyectos asignados\n📋 `/proyecto` - Información de todos los proyectos\n📦 `/dispositivos` - Ver historial de instalaciones\n❓ `/ayuda` - Mostrar esta ayuda\n\n*Uso automático:*\n• Check-in: 7:00 AM - Registro de entrada\n• Check-out: 15:00 (3 PM) - Reporte de salida\n\n*Tips:*\n• Responde siempre a los mensajes automáticos\n• Reporta dispositivos en formato:\n  `Detectores: X`\n  `Pulsadores: Y`\n  `Sirenas: Z`\n\n¡Cualquier duda, contacta a tu supervisor! 👷",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-help",
+      "name": "Enviar Ayuda",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [1050, 700],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "telegram-commands-trigger": {
+      "main": [
+        [
+          {
+            "node": "filter-commands",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "filter-commands": {
+      "main": [
+        [
+          {
+            "node": "parse-command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "parse-command": {
+      "main": [
+        [
+          {
+            "node": "route-command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "route-command": {
+      "main": [
+        [
+          {
+            "node": "get-project-status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "get-all-projects",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "get-inventory-history",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "get-my-projects",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "send-help",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get-project-status": {
+      "main": [
+        [
+          {
+            "node": "format-project-status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "format-project-status": {
+      "main": [
+        [
+          {
+            "node": "send-status-telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get-all-projects": {
+      "main": [
+        [
+          {
+            "node": "format-projects-list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "format-projects-list": {
+      "main": [
+        [
+          {
+            "node": "send-projects-telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get-inventory-history": {
+      "main": [
+        [
+          {
+            "node": "format-inventory-history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "format-inventory-history": {
+      "main": [
+        [
+          {
+            "node": "send-inventory-telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get-my-projects": {
+      "main": [
+        [
+          {
+            "node": "format-my-projects",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "format-my-projects": {
+      "main": [
+        [
+          {
+            "node": "send-my-projects-telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "Europe/Madrid"
+  },
+  "versionId": "1",
+  "meta": {
+    "instanceId": "fire-detection-inventory"
+  },
+  "tags": []
+}

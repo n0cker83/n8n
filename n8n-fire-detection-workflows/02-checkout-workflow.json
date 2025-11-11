@@ -1,0 +1,481 @@
+{
+  "name": "Check-out Diario (15-20h) - Reporte de Obra",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 15 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-trigger-checkout",
+      "name": "Schedule Trigger - 15h (3 PM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "sheet",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Empleados!A2:E100",
+        "options": {}
+      },
+      "id": "get-employees-checkout",
+      "name": "Obtener Empleados Activos",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [450, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "loop-employees-checkout",
+      "name": "Loop Empleados",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json[2] }}",
+        "text": "🏁 *Check-out - Fin de jornada*\n\n¡Hola {{ $json[1] }}!\n\nEs hora de reportar el progreso del día.\n\n📋 *Proyecto:* {{ $json[3] }}\n📍 *Ubicación:* {{ $json[4] }}\n\nPor favor responde a las siguientes preguntas:\n\n1️⃣ ¿Ya terminaste tu jornada?",
+        "additionalFields": {
+          "reply_markup": {
+            "inline_keyboard": [
+              [
+                {
+                  "text": "✅ Sí, he terminado",
+                  "callback_data": "checkout_finished"
+                }
+              ],
+              [
+                {
+                  "text": "⏰ Aún trabajando",
+                  "callback_data": "checkout_working"
+                }
+              ]
+            ]
+          },
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-checkout-initial",
+      "name": "Enviar Check-out Inicial",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": [
+          "callback_query",
+          "message"
+        ]
+      },
+      "id": "telegram-trigger-checkout",
+      "name": "Respuestas Telegram Check-out",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [250, 600],
+      "webhookId": "telegram-checkout-webhook",
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.callback_query?.data || '' }}",
+              "operation": "contains",
+              "value2": "checkout"
+            }
+          ]
+        }
+      },
+      "id": "filter-checkout-response",
+      "name": "Filtrar Respuestas Check-out",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 600]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.callback_query.from.id }}",
+        "text": "📊 *Reporte de instalación*\n\nPor favor, proporciona un resumen del estado de la obra:\n\n🔹 ¿Qué dispositivos instalaste hoy?\n🔹 ¿Cuántos de cada tipo?\n\nFormato de ejemplo:\n```\nDetectores: 15\nPulsadores: 8\nSirenas: 4\nPanel de control: 1\n```\n\nEscribe tu reporte:",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "ask-devices-installed",
+      "name": "Solicitar Dispositivos Instalados",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [650, 600],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.message?.text || '' }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "check-text-message",
+      "name": "Verificar Mensaje de Texto",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [850, 600]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extraer información del mensaje del empleado\nconst mensaje = $input.item.json.message.text;\nconst empleadoId = $input.item.json.message.from.id;\nconst empleadoNombre = $input.item.json.message.from.first_name;\nconst fecha = new Date().toISOString().split('T')[0];\nconst hora = new Date().toLocaleTimeString('es-ES');\n\n// Parsear dispositivos mencionados en el mensaje\nconst dispositivos = {};\nconst lineas = mensaje.toLowerCase().split('\\n');\n\nfor (const linea of lineas) {\n  // Buscar patrones como \"detectores: 15\" o \"15 detectores\"\n  const match1 = linea.match(/(detectores?)[:\\s]*(\\d+)/i);\n  const match2 = linea.match(/(pulsadores?)[:\\s]*(\\d+)/i);\n  const match3 = linea.match(/(sirenas?)[:\\s]*(\\d+)/i);\n  const match4 = linea.match(/(panel(?:es)?(?:\\s+de\\s+control)?)[:\\s]*(\\d+)/i);\n  const match5 = linea.match(/(modulos?)[:\\s]*(\\d+)/i);\n  \n  if (match1) dispositivos.detectores = parseInt(match1[2]);\n  if (match2) dispositivos.pulsadores = parseInt(match2[2]);\n  if (match3) dispositivos.sirenas = parseInt(match3[2]);\n  if (match4) dispositivos.paneles = parseInt(match4[2]);\n  if (match5) dispositivos.modulos = parseInt(match5[2]);\n}\n\nreturn {\n  empleado_id: empleadoId,\n  empleado_nombre: empleadoNombre,\n  fecha: fecha,\n  hora: hora,\n  tipo: 'Check-out',\n  mensaje_completo: mensaje,\n  dispositivos: dispositivos,\n  timestamp: new Date().toISOString()\n};"
+      },
+      "id": "parse-devices",
+      "name": "Parsear Dispositivos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [1050, 600]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "sheet",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Proyectos!A2:F100",
+        "options": {}
+      },
+      "id": "get-project-data",
+      "name": "Obtener Datos del Proyecto",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [1250, 600],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Actualizar inventario del proyecto\nconst dispositivosInstalados = $input.first().json.dispositivos;\nconst empleadoId = $input.first().json.empleado_id;\n\n// Buscar el proyecto del empleado\nconst proyectos = $input.all();\nlet proyecto = null;\n\nfor (const p of proyectos) {\n  if (p.json[5] == empleadoId) { // Columna F: empleado asignado\n    proyecto = p.json;\n    break;\n  }\n}\n\nif (!proyecto) {\n  return { error: 'Proyecto no encontrado para el empleado' };\n}\n\n// Proyecto estructura: [ID, Nombre, Detectores_Total, Pulsadores_Total, Sirenas_Total, Empleado_ID]\nconst actualizacion = {\n  proyecto_id: proyecto[0],\n  proyecto_nombre: proyecto[1],\n  detectores_restantes: parseInt(proyecto[2]) - (dispositivosInstalados.detectores || 0),\n  pulsadores_restantes: parseInt(proyecto[3]) - (dispositivosInstalados.pulsadores || 0),\n  sirenas_restantes: parseInt(proyecto[4]) - (dispositivosInstalados.sirenas || 0),\n  dispositivos_instalados: dispositivosInstalados,\n  empleado_id: empleadoId,\n  fecha: $input.first().json.fecha\n};\n\nreturn actualizacion;"
+      },
+      "id": "update-inventory",
+      "name": "Actualizar Inventario",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [1450, 600]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Registros!A:H",
+        "options": {
+          "valueInputMode": "USER_ENTERED"
+        },
+        "values": {
+          "values": "={{ [[  $node['parse-devices'].json.fecha,  $node['parse-devices'].json.hora,  $node['parse-devices'].json.empleado_id,  $node['parse-devices'].json.empleado_nombre,  $node['parse-devices'].json.tipo,  'Completado',  $node['parse-devices'].json.mensaje_completo,  $node['parse-devices'].json.timestamp]] }}"
+        }
+      },
+      "id": "save-checkout-sheets",
+      "name": "Guardar Check-out en Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [1650, 600],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "range": "Inventario!A:H",
+        "options": {
+          "valueInputMode": "USER_ENTERED"
+        },
+        "values": {
+          "values": "={{ [[  $json.fecha,  $json.proyecto_id,  $json.proyecto_nombre,  JSON.stringify($json.dispositivos_instalados),  $json.detectores_restantes,  $json.pulsadores_restantes,  $json.sirenas_restantes,  $json.empleado_id]] }}"
+        }
+      },
+      "id": "update-inventory-sheets",
+      "name": "Actualizar Inventario en Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [1850, 600],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node['parse-devices'].json.empleado_id }}",
+        "text": "✅ *Check-out registrado exitosamente!*\n\n📋 *Resumen del día:*\n\n🏗️ Proyecto: {{ $json.proyecto_nombre }}\n\n📦 *Dispositivos instalados:*\n{{ Object.entries($json.dispositivos_instalados).map(([k,v]) => `▪️ ${k}: ${v}`).join('\\n') }}\n\n📊 *Dispositivos restantes:*\n▪️ Detectores: {{ $json.detectores_restantes }}\n▪️ Pulsadores: {{ $json.pulsadores_restantes }}\n▪️ Sirenas: {{ $json.sirenas_restantes }}\n\n¡Excelente trabajo hoy! 💪\n¡Descansa bien! 😊",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "confirm-checkout-telegram",
+      "name": "Confirmar Check-out por Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [2050, 600],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.callback_query.from.id }}",
+        "text": "⏰ *Notado!*\n\nCuando termines tu jornada, por favor reporta nuevamente.\n\n¡Sigue con el buen trabajo! 💪",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "still-working-message",
+      "name": "Mensaje - Aún Trabajando",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [650, 800],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.callback_query.data }}",
+              "value2": "checkout_finished"
+            }
+          ]
+        }
+      },
+      "id": "check-finished",
+      "name": "Verificar si Terminó",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 800]
+    }
+  ],
+  "connections": {
+    "cron-trigger-checkout": {
+      "main": [
+        [
+          {
+            "node": "get-employees-checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get-employees-checkout": {
+      "main": [
+        [
+          {
+            "node": "loop-employees-checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "loop-employees-checkout": {
+      "main": [
+        [
+          {
+            "node": "send-checkout-initial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "send-checkout-initial": {
+      "main": [
+        [
+          {
+            "node": "loop-employees-checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "telegram-trigger-checkout": {
+      "main": [
+        [
+          {
+            "node": "filter-checkout-response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "filter-checkout-response": {
+      "main": [
+        [
+          {
+            "node": "check-finished",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check-finished": {
+      "main": [
+        [
+          {
+            "node": "ask-devices-installed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "still-working-message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ask-devices-installed": {
+      "main": [
+        [
+          {
+            "node": "telegram-trigger-checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "check-text-message": {
+      "main": [
+        [
+          {
+            "node": "parse-devices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "parse-devices": {
+      "main": [
+        [
+          {
+            "node": "get-project-data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "get-project-data": {
+      "main": [
+        [
+          {
+            "node": "update-inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "update-inventory": {
+      "main": [
+        [
+          {
+            "node": "save-checkout-sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "save-checkout-sheets": {
+      "main": [
+        [
+          {
+            "node": "update-inventory-sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "update-inventory-sheets": {
+      "main": [
+        [
+          {
+            "node": "confirm-checkout-telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "Europe/Madrid"
+  },
+  "versionId": "1",
+  "meta": {
+    "instanceId": "fire-detection-checkout"
+  },
+  "tags": []
+}
